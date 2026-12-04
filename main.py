@@ -250,7 +250,7 @@ class FallTemplateBot2026(ForecastBot):
             reasoning,
             BinaryPrediction,
             model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples = 1,
+            num_validation_samples=self._structure_output_validation_samples,
             additional_instructions=parsing_instructions,
         )
         decimal_pred = max(0.01, min(0.99, binary_prediction.prediction_in_decimal))
@@ -326,7 +326,7 @@ class FallTemplateBot2026(ForecastBot):
             text_to_structure=reasoning,
             output_type=PredictedOptionList,
             model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples = 1,
+            num_validation_samples=self._structure_output_validation_samples,
             additional_instructions=parsing_instructions,
         )
 
@@ -425,7 +425,7 @@ class FallTemplateBot2026(ForecastBot):
             list[Percentile],
             model=self.get_llm("parser", "llm"),
             additional_instructions=parsing_instructions,
-            num_validation_samples=self._structure_output_validation_samples = 1,
+            num_validation_samples=self._structure_output_validation_samples,
         )
         prediction = NumericDistribution.from_question(percentile_list, question)
         logger.info(
@@ -517,7 +517,7 @@ class FallTemplateBot2026(ForecastBot):
             list[DatePercentile],
             model=self.get_llm("parser", "llm"),
             additional_instructions=parsing_instructions,
-            num_validation_samples=self._structure_output_validation_samples = 1,
+            num_validation_samples=self._structure_output_validation_samples,
         )
 
         percentile_list = [
