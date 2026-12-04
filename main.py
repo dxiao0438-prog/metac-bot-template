@@ -125,7 +125,7 @@ class FallTemplateBot2026(ForecastBot):
         1  # Set this to whatever works for your search-provider/ai-model rate limits
     )
     _concurrency_limiter = asyncio.Semaphore(_max_concurrent_questions)
-    _structure_output_validation_samples = 2
+    _structure_output_validation_samples = 1
 
     ##################################### RESEARCH #####################################
 
@@ -250,7 +250,7 @@ class FallTemplateBot2026(ForecastBot):
             reasoning,
             BinaryPrediction,
             model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples,
+            num_validation_samples=self._structure_output_validation_samples = 1,
             additional_instructions=parsing_instructions,
         )
         decimal_pred = max(0.01, min(0.99, binary_prediction.prediction_in_decimal))
@@ -326,7 +326,7 @@ class FallTemplateBot2026(ForecastBot):
             text_to_structure=reasoning,
             output_type=PredictedOptionList,
             model=self.get_llm("parser", "llm"),
-            num_validation_samples=self._structure_output_validation_samples,
+            num_validation_samples=self._structure_output_validation_samples = 1,
             additional_instructions=parsing_instructions,
         )
 
@@ -425,7 +425,7 @@ class FallTemplateBot2026(ForecastBot):
             list[Percentile],
             model=self.get_llm("parser", "llm"),
             additional_instructions=parsing_instructions,
-            num_validation_samples=self._structure_output_validation_samples,
+            num_validation_samples=self._structure_output_validation_samples = 1,
         )
         prediction = NumericDistribution.from_question(percentile_list, question)
         logger.info(
@@ -517,7 +517,7 @@ class FallTemplateBot2026(ForecastBot):
             list[DatePercentile],
             model=self.get_llm("parser", "llm"),
             additional_instructions=parsing_instructions,
-            num_validation_samples=self._structure_output_validation_samples,
+            num_validation_samples=self._structure_output_validation_samples = 1,
         )
 
         percentile_list = [
@@ -725,9 +725,9 @@ if __name__ == "__main__":
                 timeout=40,
                 allowed_tries=2,
             ),
-            "summarizer": "gemini/gemini-3.5-flash-lite",
+            "summarizer": "gemini/gemini-3.5-flash",
             "researcher": GeneralLlm(model="gemini/gemini-3.5-flash-lite", temperature=0.1, timeout=40, allowed_tries=2),
-            "parser": "gemini/gemini-3.5-flash-lite",
+            "parser": "gemini/gemini-3.5-flash",
         },
     )
 
