@@ -720,14 +720,14 @@ if __name__ == "__main__":
         extra_metadata_in_explanation=True,
         llms={
             "default": GeneralLlm(
-                model="gemini/gemini-2.5-flash",
+                model="gemini/gemini-3.5-flash-lite",
                 temperature=0.3,
                 timeout=40,
                 allowed_tries=2,
             ),
-            "summarizer": "gemini/gemini-2.5-flash",
-            "researcher": GeneralLlm(model="gemini/gemini-2.5-flash", temperature=0.1, timeout=40, allowed_tries=2),
-            "parser": "gemini/gemini-2.5-flash",
+            "summarizer": "gemini/gemini-3.5-flash-lite",
+            "researcher": GeneralLlm(model="gemini/gemini-3.5-flash-lite", temperature=0.1, timeout=40, allowed_tries=2),
+            "parser": "gemini/gemini-3.5-flash-lite",
         },
     )
 
