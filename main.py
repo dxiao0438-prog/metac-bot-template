@@ -704,7 +704,7 @@ if __name__ == "__main__":
     run_mode: Literal["tournament", "metaculus_cup", "test_questions"] = args.mode
 
     check_environment(strict=True)
-    publish_to_metaculus = True
+    publish_to_metaculus = False
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
     # Configure the bot. The `llms=` block below is commented out to use
@@ -725,9 +725,9 @@ if __name__ == "__main__":
                 timeout=40,
                 allowed_tries=2,
             ),
-            "summarizer": "gemini/gemini-3.5-flash",
+            "summarizer": "gemini/gemini-3.5-flash-lite",
             "researcher": GeneralLlm(model="gemini/gemini-3.5-flash-lite", temperature=0.1, timeout=40, allowed_tries=2),
-            "parser": "gemini/gemini-3.5-flash",
+            "parser": "gemini/gemini-3.5-flash-lite",
         },
     )
 
