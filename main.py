@@ -127,6 +127,33 @@ class FallTemplateBot2026(ForecastBot):
     _concurrency_limiter = asyncio.Semaphore(_max_concurrent_questions)
     _structure_output_validation_samples = 1
 
+    # P-007 throttle (2026-12-05, GM decision after dry run #4 hit the
+    # gemini-3.5-flash-lite 15 RPM free-tier limit): at most 3 new
+    # questions per run, ~16s between questions, so a run stays inside
+    # 15 requests/minute. Applies to every mode (test/tournament/cup)
+    # because all of them go through forecast_questions().
+    _max_questions_per_run = 3
+    _seconds_between_questions = 16
+
+    async def forecast_questions(self, questions, return_exceptions=False):
+        candidates = [
+            question
+            for question in questions
+            if not (
+                self.skip_previously_forecasted_questions
+                and question.already_forecasted
+            )
+        ]
+        chosen = candidates[: self._max_questions_per_run]
+        reports = []
+        for index, question in enumerate(chosen):
+            if index > 0:
+                await asyncio.sleep(self._seconds_between_questions)
+            reports += await super().forecast_questions(
+                [question], return_exceptions=return_exceptions
+            )
+        return reports
+
     ##################################### RESEARCH #####################################
 
     async def run_research(self, question: MetaculusQuestion) -> str:
