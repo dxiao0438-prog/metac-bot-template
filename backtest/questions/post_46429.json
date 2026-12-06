@@ -1,0 +1,58 @@
+{
+  "post_id": 46429,
+  "question_id": 46662,
+  "type": "binary",
+  "title": "Will the U.S. and Iran return to war before December 2026?",
+  "resolution_criteria": "",
+  "fine_print": "",
+  "options": null,
+  "scaling": {
+    "range_min": null,
+    "range_max": null,
+    "zero_point": null,
+    "open_lower_bound": false,
+    "open_upper_bound": false,
+    "continuous_range": null
+  },
+  "open_time": "2026-11-07T20:30:00Z",
+  "resolution_set_time": "2026-12-01T21:59:29.408815Z",
+  "actual_resolve_time": "2026-12-01T21:58:00Z",
+  "resolution": "no",
+  "resolution_provenance": {
+    "source": "Metaculus public question page text (browser.open text fetch)",
+    "url": "https://www.metaculus.com/questions/46429/",
+    "page_text": "Resolved No",
+    "verified_at": "2026-12-07T03:00:00Z",
+    "api_resolution_field": null,
+    "note": "Public API returns resolution=null for resolved questions; the value above is from the public page, not the API."
+  },
+  "community": null,
+  "community_note": "No public community snapshot at forecast time: the public API returns empty aggregates (history null, latest {}) for resolved questions. Peer score is therefore reported as unavailable for real fixtures; the peer formula is covered by unit tests + a synthetic demo fixture.",
+  "evidence": [
+    {
+      "id": "e1",
+      "date": "2025-06-22",
+      "source": "Public news record: US strikes on Fordow, Natanz and Isfahan",
+      "text": "On 2025-06-22 the United States struck three Iranian nuclear sites (Fordow, Natanz, Isfahan); Iran retaliated with limited missile fire."
+    },
+    {
+      "id": "e2",
+      "date": "2025-06-24",
+      "source": "Public news record: ceasefire ending the June 2025 Israel-Iran war",
+      "text": "A ceasefire took effect on 2025-06-24, ending the 12-day direct Israel-Iran war; no renewed US-Iran direct war followed in the months after."
+    },
+    {
+      "id": "e3",
+      "date": "2026-11-07",
+      "source": "Question text as published (post 46429, open 2026-11-07)",
+      "text": "The question asks whether the US and Iran will RETURN to war, i.e. no direct US-Iran war was underway when the question opened."
+    }
+  ],
+  "mock_anchor": {
+    "p_yes": 0.12
+  },
+  "base_rate": null,
+  "fetched_at": "2026-12-06T19:11:31.702018+00:00",
+  "fetched_from": "https://www.metaculus.com/api/posts/46429/",
+  "synthetic": false
+}
