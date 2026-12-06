@@ -11,9 +11,13 @@ What it does (read-only GET, never posts/forecasts/comments):
   1. GET /api/questions/bulk-forecast-read/?project=bot-testing-area
      (proven in #35: returns the bot's forecasts) -- the authoritative
      list of questions the bot has forecast on.
-  2. GET /api/posts/?project=32977&with_cp=true (paginated) -- community
-     prediction + my_forecasts per post. Falls back to an unfiltered feed
-     + local project filtering if the project filter is rejected.
+  2. GET /api/posts/?project=32977&with_cp=true (paginated, HARD CAPPED:
+     at most 5 pages / 270 s wall clock -- the public API ignores the
+     project filter, so an uncapped scan walks the whole global feed;
+     GHA run #1 did exactly that for 30+ min with zero output and was
+     cancelled at the job timeout) -- community prediction + my_forecasts
+     per post. Falls back to an unfiltered feed + local project filtering
+     if the project filter is rejected (same caps apply).
   3. For each RESOLVED question the bot forecast on (max 12 detail
      fetches per run, 2 s pacing, whole run stops on 429):
      GET /api/posts/{post_id}/?with_cp=true -- full subquestion CP
@@ -59,6 +63,15 @@ PROJECT_SLUG = "bot-testing-area"
 PROJECT_ID = 32977
 MAX_DETAIL_FETCHES = 12   # skill rule: at most 12 questions per round
 PACING_S = 2.0            # skill rule: uniform 2 s pacing
+MAX_FEED_PAGES = 5        # hard cap: feed scan stops after 5 pages.
+                          # Run #1 (GHA 2026-12-07) paginated the whole
+                          # global feed for 30+ min: the public API
+                          # ignores the project filter, so the scan never
+                          # reached the old ">500 matches" stop.
+FEED_WALLCLOCK_S = 270.0  # hard cap: whole peer step budget, seconds.
+                          # Worst case ~= budget + one in-flight request
+                          # (30 s timeout) ~= 5 min; the workflow peer
+                          # step has its own 10 min timeout as backstop.
 UA = {"User-Agent": "P-007-backtest-peer-fetch/1.0"}
 
 
@@ -88,7 +101,7 @@ class Client:
             url, headers={**UA, "Authorization": f"Token {self.token}"})
         self._pace()
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 self._last_at = time.monotonic()
                 self.requests += 1
                 return json.loads(resp.read().decode())
@@ -229,8 +242,16 @@ def question_records(post: dict):
 # Main flow
 # ---------------------------------------------------------------------------
 
-def fetch_peer_snapshots(client: Client) -> dict:
-    """Returns {snapshots: [...], report: {...}}."""
+def fetch_peer_snapshots(client: Client,
+                         budget_s: float = FEED_WALLCLOCK_S) -> dict:
+    """Returns {snapshots: [...], report: {...}}.
+
+    budget_s caps the whole run (feed scan + detail fetches). The feed
+    scan additionally stops after MAX_FEED_PAGES pages: the public API
+    ignores the project filter, so an uncapped scan walks the entire
+    global feed (run #1: 30+ min, zero output, job cancelled).
+    """
+    deadline = time.monotonic() + budget_s
     report: dict = {"bulk_questions": 0, "resolved_predicted": 0,
                     "with_cp_snapshot": 0, "without_cp_snapshot": 0,
                     "detail_fetches": 0, "notes": []}
@@ -242,10 +263,10 @@ def fetch_peer_snapshots(client: Client) -> dict:
         report["notes"].append(
             "bulk-forecast-read returned no parseable forecasts; "
             "falling back to my_forecasts from the posts feed only")
-    # Feed with CP, paginated.
+    # Feed with CP, paginated -- HARD CAPPED (see MAX_FEED_PAGES).
     posts: list[dict] = []
     url_params = {"project": PROJECT_ID, "with_cp": "true", "limit": 100}
-    next_url = None
+    pages_fetched = 0
     try:
         page = client.get("/posts/", url_params)
     except PeerFetchError as exc:
@@ -253,14 +274,29 @@ def fetch_peer_snapshots(client: Client) -> dict:
                                "retrying unfiltered with local filtering")
         page = client.get("/posts/", {"with_cp": "true", "limit": 100})
     while True:
-        for p in page.get("results") or []:
+        pages_fetched += 1
+        results = page.get("results") or []
+        for p in results:
             if p.get("default_project", {}).get("id") == PROJECT_ID or \
                     any(s.get("id") == PROJECT_ID
                         for s in (p.get("projects") or {}).get(
                             "question_series") or []):
                 posts.append(p)
+        print(f"peer feed: page {pages_fetched}: {len(results)} results, "
+              f"{len(posts)} matching so far", flush=True)
         next_url = page.get("next")
         if not next_url or len(posts) > 500:
+            break
+        if pages_fetched >= MAX_FEED_PAGES:
+            report["notes"].append(
+                f"feed scan stopped after {MAX_FEED_PAGES} pages "
+                f"({len(posts)} matching posts found); remaining pages "
+                "not scanned -- snapshots limited to scanned posts")
+            break
+        if time.monotonic() > deadline:
+            report["notes"].append(
+                f"feed scan stopped: wall-clock budget ({budget_s:.0f}s) "
+                f"reached after {pages_fetched} pages")
             break
         page = client.get(next_url.replace(API_BASE, ""))
     by_qid: dict[int, tuple[dict, int]] = {}
@@ -282,6 +318,12 @@ def fetch_peer_snapshots(client: Client) -> dict:
             report["notes"].append(
                 "detail-fetch budget (12) reached; remaining resolved "
                 "questions deferred to the next run")
+            break
+        if time.monotonic() > deadline:
+            report["notes"].append(
+                f"detail fetches stopped: wall-clock budget "
+                f"({budget_s:.0f}s) reached after "
+                f"{report['detail_fetches']} fetches")
             break
         detail = client.get(f"/posts/{pid}/", {"with_cp": "true"})
         report["detail_fetches"] += 1
