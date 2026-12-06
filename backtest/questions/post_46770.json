@@ -1,0 +1,66 @@
+{
+  "post_id": 46770,
+  "question_id": 47027,
+  "type": "multiple_choice",
+  "title": "Who will be elected leader of the Senate Democratic Caucus in the 120th Congress?",
+  "resolution_criteria": "",
+  "fine_print": "",
+  "options": [
+    "Chuck Schumer",
+    "Chris Van Hollen",
+    "Other"
+  ],
+  "scaling": {
+    "range_min": null,
+    "range_max": null,
+    "zero_point": null,
+    "open_lower_bound": false,
+    "open_upper_bound": false,
+    "continuous_range": null
+  },
+  "open_time": "2026-11-28T15:00:00Z",
+  "resolution_set_time": "2026-12-01T16:29:38.417886Z",
+  "actual_resolve_time": "2026-12-01T16:26:00Z",
+  "resolution": "Chuck Schumer",
+  "resolution_provenance": {
+    "source": "Metaculus public question page text (browser.open text fetch)",
+    "url": "https://www.metaculus.com/questions/46770/",
+    "page_text": "Chuck Schumer, result: Yes, Chris Van Hollen, 14.4%, Other, 3%",
+    "verified_at": "2026-12-07T03:00:00Z",
+    "api_resolution_field": null,
+    "note": "Public API returns resolution=null for resolved questions; the value above is from the public page, not the API."
+  },
+  "community": null,
+  "community_note": "No public community snapshot at forecast time: the public API returns empty aggregates (history null, latest {}) for resolved questions. Peer score is therefore reported as unavailable for real fixtures; the peer formula is covered by unit tests + a synthetic demo fixture.",
+  "evidence": [
+    {
+      "id": "e1",
+      "date": "2017-01-03",
+      "source": "Public record: Schumer became Senate Democratic leader in Jan 2017",
+      "text": "Chuck Schumer has served as Senate Democratic leader since January 2017 and was the incumbent leader going into the 120th Congress leadership elections."
+    },
+    {
+      "id": "e2",
+      "date": "2024-12-03",
+      "source": "Senate Democratic Caucus / Congressional Record, 2024-12-03",
+      "text": "Senate Democrats unanimously re-elected Schumer leader for the 119th Congress on 2024-12-03; he faced no opposition that cycle."
+    },
+    {
+      "id": "e3",
+      "date": "2026-11-28",
+      "source": "Question text as published (post 46770, open 2026-11-28)",
+      "text": "The question's options are Chuck Schumer, Chris Van Hollen and Other: a leadership contest with a named challenger was the published premise, not a coronation."
+    }
+  ],
+  "mock_anchor": {
+    "probs": [
+      0.7,
+      0.2,
+      0.1
+    ]
+  },
+  "base_rate": null,
+  "fetched_at": "2026-12-06T19:11:31.702018+00:00",
+  "fetched_from": "https://www.metaculus.com/api/posts/46770/",
+  "synthetic": false
+}
