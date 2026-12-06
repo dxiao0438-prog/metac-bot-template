@@ -1,0 +1,86 @@
+# P-007 P5 backtest validation with the REAL model (GM decision 2026-12-07).
+#
+# SUBMISSION NOTE -- this file is a draft living in the backtest workdir.
+# To use it, commit the harness into the fork first, then copy this file:
+#   p007-backtest/backtest.py, gemini_backend.py, peer_fetch.py,
+#       configs/, questions/  ->  fork repo under backtest/
+#   this file                  ->  fork repo .github/workflows/validate_backtest.yml
+# Then run it by hand (Actions -> Validate backtest (real model) -> Run).
+#
+# WHAT IT DOES (and does NOT do):
+#   - Runs the leak-free harness with the REAL gemini-3.5-flash-lite
+#     (free tier, rate-limited to <=12 RPM inside the backend) on the
+#     same 3 resolved questions x 6 configs as the mock validation run.
+#   - First pulls peer snapshots (bot's own forecasts + CP) read-only.
+#   - Uploads the run summary + ledger + peer report as artifacts.
+#   - NEVER touches main.py, the Test Bot workflow, or any official
+#     tournament workflow; NEVER posts a forecast or comment to Metaculus
+#     (peer_fetch is GET-only; backtest.py only calls Google).
+#   - Uses ONLY the secrets that already exist in the fork
+#     (GEMINI_API_KEY, METACULUS_TOKEN). No new secret, no new permission,
+#     no billing, no paid item. If a step needs something new, it fails
+#     loudly instead of asking for it.
+#   - Trigger is workflow_dispatch ONLY: it never runs on push/PR/schedule,
+#     so it cannot burn free-tier quota by accident.
+#
+# COST: 6 configs x 3 questions = 48 Gemini calls max (A=1 attempt,
+# B/C/D/E/F=3 each, per question), ~4-6 min at the 5 s pacing. Free tier
+# is 15 RPM / 500 RPD; the backend caps itself at 12 RPM.
+
+name: Validate backtest (real model)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: validate-backtest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Peer snapshots (read-only, best effort)
+        # Pulls the bot's own forecasts + forecast-time CP for resolved
+        # questions it predicted. Best effort: if it finds nothing (today:
+        # 0 of the bot's 10 predicted questions are resolved) the step
+        # still succeeds and the backtest below runs on log score only.
+        continue-on-error: true
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+        run: |
+          python3 backtest/peer_fetch.py --out backtest/peer_out
+
+      - name: Backtest with real model (6 configs x 3 questions)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 backtest/backtest.py --backend gemini \
+            --questions backtest/questions/post_46429.json \
+                        backtest/questions/post_46770.json \
+                        backtest/questions/post_46466.json \
+            --configs-dir backtest/configs \
+            --out backtest/runs_gemini
+
+      - name: Upload run records
+        uses: actions/upload-artifact@v4
+        with:
+          name: backtest-gemini-run
+          path: |
+            backtest/runs_gemini/summary_*.md
+            backtest/runs_gemini/ledger.jsonl
+            backtest/peer_out/peer_report.md
+            backtest/peer_out/peer_snapshots.json
+          if-no-files-found: warn
