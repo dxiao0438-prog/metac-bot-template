@@ -42,7 +42,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,7 +57,11 @@ jobs:
         # questions it predicted. Best effort: if it finds nothing (today:
         # 0 of the bot's 10 predicted questions are resolved) the step
         # still succeeds and the backtest below runs on log score only.
+        # The script itself caps the feed scan (5 pages / 270 s); the
+        # step timeout below is a backstop (run #1: peer step ran 30+ min
+        # with zero output and the job was cancelled at 30 min).
         continue-on-error: true
+        timeout-minutes: 10
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
         run: |
