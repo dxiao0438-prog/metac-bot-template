@@ -1,0 +1,11 @@
+{
+  "name": "F 1x3 mean clip01 P1b",
+  "research_reports_per_question": 1,
+  "predictions_per_research_report": 3,
+  "aggregation": "mean",
+  "clip_floor": 0.01,
+  "third_attempt_raw": true,
+  "model": "gemini/gemini-3.5-flash-lite",
+  "model_release_date": "2026-07-01",
+  "forecast_time_mode": "open"
+}
