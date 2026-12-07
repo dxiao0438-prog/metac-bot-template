@@ -47,6 +47,20 @@ Ranking uses mean log score with a paired bootstrap against the leader;
 with the tiny validation sample (n=3) the bootstrap CI is a smoke test
 only and the report says so.
 
+P7 (2026-12-07, multiple-choice parse robustness): the production parser
+LLM is the weak link for multiple-choice questions (run #2: post 46770
+fell back 6/6 -- the lite model copies percentages, sums != 1, and the
+retry carries no error feedback). The harness mirrors the four-level
+ladder: L1 primary regex parse with production validation rules (each in
+[0, 1], sum in [0.99, 1.01], decimals/percentages/bare numbers accepted);
+L2 deterministic regex fallback over the letter/name variant families
+(mirroring forecasting-tools' extract_option_list_with_percentage_afterwards,
+sum in [0.99, 1.02]); L3 one re-ask of the forecaster, format-only, with
+the specific parse error fed back; L4 uniform distribution, marked
+fallback, never skipped. L2/L3 rescues are scored as evidence; L4
+forecasts are scored but excluded from the ranking mean and the paired
+bootstrap (not evidence), and the fallback rate is a separate column.
+
 Usage:
   python3 backtest.py --questions questions/*.json --config configs/a.json
   python3 backtest.py --questions questions/*.json --configs-dir configs --out runs
@@ -375,7 +389,9 @@ def forecast_prompt(question: Question, research: str,
             "probability on most options to account for unexpected outcomes.\n\n"
             "The last thing you write is your final probabilities for the N options "
             f"in this order {opts} as:\n"
-            "Option_A: Probability_A\nOption_B: Probability_B\n...\nOption_N: Probability_N"
+            "Option_A: Probability_A\nOption_B: Probability_B\n...\nOption_N: Probability_N\n\n"
+            "Write each probability as a 0-1 decimal (not a percentage); "
+            "the probabilities must sum to 1."
         )
     if question.qtype in ("numeric", "date", "discrete"):
         upper, lower = _bounds_messages(question)
@@ -534,6 +550,157 @@ class ParseError(Exception):
     pass
 
 
+def _mc_number_to_prob(raw: str, has_percent: bool) -> float:
+    """One probability token -> 0-1 float. '45%' -> 0.45; '45' -> 0.45
+    (a bare number > 1 is read as a percentage -- the lite model's most
+    common mistake); '0.45' -> 0.45."""
+    v = float(raw)
+    if has_percent:
+        return v / 100.0
+    return v / 100.0 if v > 1.0 else v
+
+
+def _mc_regex_match_line(line: str, options):
+    """Try the P7 level-2 line variants on one line. Returns
+    (option_index, prob) or (None, None). Letter keys map A->0, B->1, ...;
+    name keys must match an option exactly (after stripping)."""
+    s = line.strip()
+    if not s:
+        return None, None
+    # Letter forms first: they are the production prompt's format
+    # (Option_A / Option A / (A) / bare A), separators ':'/'-'/'='.
+    letter_patterns = [
+        r"Option_([A-Za-z])\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"Option\s+([A-Za-z])\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"\(([A-Za-z])\)\s*[:=\-]?\s*([\d.]+)\s*(%)?\s*$",
+        r"([A-Za-z])\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+    ]
+    for pat in letter_patterns:
+        m = re.match(pat, s, re.IGNORECASE)
+        if m:
+            idx = ord(m.group(1).upper()) - ord("A")
+            if 0 <= idx < len(options or []):
+                try:
+                    return idx, _mc_number_to_prob(m.group(2), bool(m.group(3)))
+                except ValueError:
+                    return None, None
+            return None, None  # letter out of range: not a valid line
+    # Name forms: Option "Name" / Option 'Name' / "Name" / Option Name /
+    # bare Name with ':'/'-'/'=' / bare Name with a parenthesised value.
+    name_patterns = [
+        r"Option\s+\"([^\"]+)\"\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"Option\s+'([^']+)'\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"\"([^\"]+)\"\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"Option\s+(.+?)\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"(.+?)\s*[:=\-]\s*([\d.]+)\s*(%)?\s*$",
+        r"(.+?)\s*\(\s*([\d.]+)\s*(%)?\s*\)\s*$",
+    ]
+    for pat in name_patterns:
+        m = re.match(pat, s)
+        if m:
+            name = m.group(1).strip()
+            if name in (options or []):
+                try:
+                    return (options or []).index(name), _mc_number_to_prob(
+                        m.group(2), bool(m.group(3)))
+                except ValueError:
+                    return None, None
+            return None, None  # name-like line, but not one of our options
+    return None, None
+
+
+def extract_option_list_with_percentage_afterwards(text: str, options):
+    """P7 level 2: deterministic regex fallback for multiple-choice output.
+
+    Mirrors forecasting-tools'
+    PredictionExtractor.extract_option_list_with_percentage_afterwards
+    (idle in the 2026 template; only the 2025 template uses it). Scans
+    every line with the letter/name variant families above, requires a
+    complete set of options, validates each probability in [0, 1] and the
+    sum in [0.99, 1.02], and normalises to sum 1. Raises ParseError with
+    a specific reason when no complete valid set is found (that reason is
+    fed back to the model at level 3).
+    """
+    found = {}
+    for line in (text or "").splitlines():
+        idx, prob = _mc_regex_match_line(line, options)
+        if idx is None:
+            continue
+        if idx in found and found[idx] != prob:
+            raise ParseError(
+                f"regex fallback conflicting values for option {options[idx]}")
+        found[idx] = prob
+    if len(found) != len(options or []):
+        raise ParseError(
+            f"regex fallback parsed {len(found)}/{len(options or [])} options")
+    vals = [found[i] for i in range(len(options or []))]
+    if any(v < 0.0 or v > 1.0 for v in vals):
+        raise ParseError(f"regex fallback probability out of range: {vals}")
+    s = sum(vals)
+    if s <= 0:
+        raise ParseError("regex fallback probabilities sum to 0")
+    if not (0.99 <= s <= 1.02):
+        raise ParseError(
+            f"regex fallback probabilities sum to {s:.3f}, must be in [0.99, 1.02]")
+    return [v / s for v in vals]
+
+
+# P7 level 3: the re-ask uses a fresh attempt index so the mock backend
+# (seeded on attempt) stays deterministic and the re-ask output differs
+# from the failed attempt's output.
+P7_REASK_ATTEMPT_OFFSET = 1000
+
+
+def _mc_reask_prompt(question: Question, error: str) -> str:
+    """Level-3 re-ask: format only, no reasoning, plus the specific error
+    from the failed parse (the production retry's missing feedback)."""
+    opts = question.options or []
+    lines = "\n".join(f"{o}: <number 0-100>" for o in opts)
+    return (
+        "You are a professional forecaster interviewing for a job.\n\n"
+        f"Your interview question is:\n{question.title}\n\n"
+        "Your previous answer could not be parsed as probabilities "
+        f"({error}). Output ONLY the final probabilities, one per line, "
+        "no other text, in exactly this format:\n"
+        f"{lines}"
+    )
+
+
+def _parse_mc_with_ladder(text, question, backend, attempt: int, raw: bool):
+    """P7 ladder for one multiple-choice attempt. Returns
+    (probs, level, note). Level 1 = primary parse; 2 = regex fallback;
+    3 = re-ask with error feedback (parsed with level 1, then level 2).
+    Raises ParseError when all three levels fail (caller decides level 4)."""
+    try:
+        return parse_forecast(text, question), 1, ""
+    except ParseError as exc:
+        err1 = str(exc)
+    try:
+        probs = extract_option_list_with_percentage_afterwards(
+            text, question.options)
+        return probs, 2, f"primary parse failed ({err1}); regex fallback rescued"
+    except ParseError as exc:
+        err2 = str(exc)
+    reask = _mc_reask_prompt(question, err2)
+    try:
+        new_text = backend.invoke(
+            reask, attempt=attempt + P7_REASK_ATTEMPT_OFFSET, raw=raw)
+    except ValueError as exc:
+        raise ParseError(f"re-ask call failed: {exc}")
+    try:
+        return parse_forecast(new_text, question), 3, \
+            f"primary+regex failed ({err2}); re-ask rescued"
+    except ParseError:
+        pass
+    try:
+        probs = extract_option_list_with_percentage_afterwards(
+            new_text, question.options)
+        return probs, 3, \
+            f"primary+regex failed ({err2}); re-ask + regex rescued"
+    except ParseError as exc:
+        raise ParseError(f"re-ask also unparsable: {exc}")
+
+
 def parse_forecast(text: str, question: Question):
     """Extract the forecast value from the model's final-answer lines.
 
@@ -554,14 +721,21 @@ def parse_forecast(text: str, question: Question):
     if question.qtype == "multiple_choice":
         found = {}
         for line in text.splitlines():
-            m = re.match(r"\s*(.+?):\s*([\d.]+)\s*%\s*$", line)
+            m = re.match(r"\s*(.+?):\s*([\d.]+)\s*(%)?\s*$", line)
             if m and m.group(1).strip() in (question.options or []):
-                found[m.group(1).strip()] = float(m.group(2)) / 100.0
+                found[m.group(1).strip()] = _mc_number_to_prob(
+                    m.group(2), bool(m.group(3)))
         if set(found) != set(question.options or []):
             raise ParseError(f"options parsed {sorted(found)} != {question.options}")
         s = sum(found.values())
         if s <= 0:
             raise ParseError("probabilities sum to 0")
+        # Production parser rule (pydantic): each in [0, 1], sum in [0.99, 1.01].
+        if any(v < 0.0 or v > 1.0 for v in found.values()):
+            raise ParseError(f"probability out of range: {sorted(found.values())}")
+        if not (0.99 <= s <= 1.01):
+            raise ParseError(
+                f"probabilities sum to {s:.3f}, must be in [0.99, 1.01]")
         return [found[o] / s for o in question.options]
     if question.qtype in ("numeric", "date", "discrete"):
         vals = {}
@@ -809,6 +983,8 @@ def run_question(question: Question, config: Config, backend, lessons=None):
         "forecast": None,
         "score": None,
         "fallback": False,
+        "parse_levels": None,  # P7: ladder level per member (1/2/3; 4 = uniform)
+        "p7_level": 1,         # P7: worst ladder level used (1 = clean)
         "note": "",
     }
     ok, reason = backtestable(question, config)
@@ -829,6 +1005,8 @@ def run_question(question: Question, config: Config, backend, lessons=None):
     n_pred = config.research_reports_per_question * \
         config.predictions_per_research_report
     predictions = []
+    levels = []
+    ladder_notes = []
     for attempt in range(n_pred):
         raw = bool(config.third_attempt_raw and attempt == 2)
         prompt = forecast_prompt(question, research, ftime)
@@ -839,12 +1017,47 @@ def run_question(question: Question, config: Config, backend, lessons=None):
             prompt = prompt.replace(research, raw_text or research)
         try:
             text = backend.invoke(prompt, attempt=attempt, raw=raw)
-            predictions.append(parse_forecast(text, question))
-        except (ParseError, ValueError) as exc:
+        except ValueError as exc:
             result["fallback"] = True
             result["note"] = (result["note"] + f" | attempt {attempt} "
-                              f"fallback: {exc}").strip(" |")
+                              f"backend error: {exc}").strip(" |")
             return result
+        if question.qtype == "multiple_choice":
+            # P7 ladder (levels 1-3) per attempt; a failed attempt no longer
+            # aborts the question -- later attempts still run (run #2's
+            # "attempt 0即返回" was part of the failure). Level 4 below.
+            try:
+                pred, level, note = _parse_mc_with_ladder(
+                    text, question, backend, attempt, raw)
+            except ParseError as exc:
+                ladder_notes.append(f"attempt {attempt} ladder failed: {exc}")
+                continue
+            predictions.append(pred)
+            levels.append(level)
+            if note:
+                ladder_notes.append(f"attempt {attempt}: {note}")
+        else:
+            try:
+                predictions.append(parse_forecast(text, question))
+                levels.append(1)
+            except (ParseError, ValueError) as exc:
+                result["fallback"] = True
+                result["note"] = (result["note"] + f" | attempt {attempt} "
+                                  f"fallback: {exc}").strip(" |")
+                return result
+    if not predictions:
+        # P7 level 4 (multiple_choice only; binary/numeric return above on
+        # parse failure): uniform distribution, marked fallback, never
+        # skipped. It is scored, but excluded from ranking evidence (below).
+        n = len(question.options or [])
+        predictions = [[1.0 / n] * n]
+        levels = [4]
+        result["fallback"] = True
+        ladder_notes.append("all attempts failed the P7 ladder; uniform fallback")
+    result["parse_levels"] = levels
+    result["p7_level"] = max(levels)
+    if ladder_notes:
+        result["note"] = (result["note"] + " | " + "; ".join(ladder_notes)).strip(" |")
     forecast, members = aggregate(predictions, question, config)
     result["members"] = members
     result["forecast"] = forecast
@@ -868,9 +1081,12 @@ def paired_bootstrap(results_by_config, leader_name, n_boot=2000, seed=20261207)
     names = list(results_by_config)
     per_q = {}
     for name in names:
+        # P7: L4 uniform-fallback forecasts are scored but are NOT evidence
+        # for the winning config, so they never enter the paired comparison.
         per_q[name] = {r["post_id"]: r["score"]["log_score"]
                        for r in results_by_config[name]
-                       if r["status"] == "scored" and r["score"] is not None}
+                       if r["status"] == "scored" and r["score"] is not None
+                       and not r["fallback"]}
     shared = sorted(set.intersection(*[set(per_q[n]) for n in names])) if names else []
     rng = random.Random(seed)
     out = {}
@@ -889,6 +1105,37 @@ def paired_bootstrap(results_by_config, leader_name, n_boot=2000, seed=20261207)
         out[name] = {"mean_diff_vs_leader": mean_diff, "ci95": [lo, hi],
                      "n_shared": len(shared)}
     return out
+
+
+def build_ranking(results_by_config, configs):
+    """Ranking table (one row per config).
+
+    mean_log_score is over evidence only: scored results that are NOT
+    L4 uniform fallbacks. L4 forecasts are scored (never skipped) but are
+    not evidence for the winning config; n_p7_rescued counts results
+    rescued at ladder levels 2/3.
+    """
+    ranking = []
+    for config in configs:
+        scored = [r for r in results_by_config[config.name]
+                  if r["status"] == "scored"]
+        evidence = [r for r in scored if not r["fallback"]]
+        mean_ls = (sum(r["score"]["log_score"] for r in evidence) / len(evidence)
+                   if evidence else None)
+        fallbacks = sum(1 for r in results_by_config[config.name]
+                        if r["fallback"])
+        rescued = sum(1 for r in results_by_config[config.name]
+                      if (r.get("p7_level") or 1) in (2, 3))
+        ranking.append({
+            "config": config.name, "era": config.era_id(),
+            "n_scored": len(scored),
+            "n_evidence": len(evidence),
+            "n_fallback": fallbacks,
+            "n_p7_rescued": rescued,
+            "mean_log_score": mean_ls,
+            "mean_peer_score": None,  # needs community snapshots; see README
+        })
+    return ranking
 
 
 def run_backtest(questions, configs, outdir: Path, lessons=None,
@@ -923,21 +1170,7 @@ def run_backtest(questions, configs, outdir: Path, lessons=None,
                        indent=2, ensure_ascii=False, default=str) + "\n")
     # Ranking: mean log score over scored questions (peer score is
     # unavailable for real fixtures, so it cannot rank them).
-    ranking = []
-    for config in configs:
-        scored = [r for r in results_by_config[config.name]
-                  if r["status"] == "scored"]
-        mean_ls = (sum(r["score"]["log_score"] for r in scored) / len(scored)
-                   if scored else None)
-        fallbacks = sum(1 for r in results_by_config[config.name]
-                        if r["fallback"])
-        ranking.append({
-            "config": config.name, "era": config.era_id(),
-            "n_scored": len(scored),
-            "n_fallback": fallbacks,
-            "mean_log_score": mean_ls,
-            "mean_peer_score": None,  # needs community snapshots; see README
-        })
+    ranking = build_ranking(results_by_config, configs)
     ranked = sorted([r for r in ranking if r["mean_log_score"] is not None],
                     key=lambda r: r["mean_log_score"], reverse=True)
     leader = ranked[0]["config"] if ranked else None
@@ -963,7 +1196,10 @@ def run_backtest(questions, configs, outdir: Path, lessons=None,
                 "not evidence that any config is better. Mean peer score is "
                 "not computed: real fixtures carry no community snapshot at "
                 "forecast time (public API returns empty aggregates for "
-                "resolved questions).",
+                "resolved questions). P7: L4 uniform-fallback forecasts are "
+                "scored but excluded from the ranking mean and the bootstrap "
+                "(not evidence); fallback rate and P7 rescues are separate "
+                "columns.",
     }
     if not dry_run:
         outdir.mkdir(parents=True, exist_ok=True)
@@ -979,13 +1215,15 @@ def render_summary(record, results_by_config) -> str:
              f"Backend: {record.get('backend', 'mock')}",
              f"Questions: {record['n_questions']} | "
              f"Leader (mean log score): {record['leader']}", "",
-             "## Ranking (mean log score; higher is better)",
-             "| config | era | scored | fallbacks | mean log score |",
-             "|---|---|---|---|---|"]
+             "## Ranking (mean log score over evidence only -- L4 uniform "
+             "fallbacks are scored but excluded; higher is better)",
+             "| config | era | scored | evidence | fallbacks | p7 rescued | mean log score |",
+             "|---|---|---|---|---|---|---|"]
     for r in record["ranking"]:
         mls = f"{r['mean_log_score']:.4f}" if r["mean_log_score"] is not None else "n/a"
         lines.append(f"| {r['config']} | {r['era']} | {r['n_scored']} | "
-                     f"{r['n_fallback']} | {mls} |")
+                     f"{r['n_evidence']} | {r['n_fallback']} | "
+                     f"{r['n_p7_rescued']} | {mls} |")
     lines += ["", "## Bootstrap vs leader (paired, 2000 resamples)",
               "n=3: confidence intervals are a smoke test only.",
               "| config | mean diff vs leader | 95% CI |",
@@ -1012,6 +1250,7 @@ def render_summary(record, results_by_config) -> str:
                 + (f", log_score={ls:.4f}" if ls is not None else "")
                 + (f", peer={peer:.2f}" if peer is not None else ", peer=n/a")
                 + (f", fallback" if r["fallback"] else "")
+                + (f", p7=L{r['p7_level']}" if (r.get("p7_level") or 1) > 1 else "")
                 + (f" -- {r['note']}" if r.get("note") else ""))
     lines.append("")
     lines.append(record["note"])
